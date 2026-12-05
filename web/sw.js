@@ -36,7 +36,9 @@
 // v11: every candidate is the default draw, and the choice is remembered.
 // v12: the aerial photograph overlay and its opacity slider. sat.jpg joins the
 //      shell so the imagery is on the phone before the lake is.
-const CACHE = 'shoalrun-v12';
+// v13: a tour step could shove the whole app up on a slow phone and leave it
+//      there; the Tour button no longer starts on top of the Info tab.
+const CACHE = 'shoalrun-v13';
 
 // index.html is the app. Everything else is a nicety, and the two lists are
 // separate because `cache.addAll` is all-or-nothing: one entry that 404s or

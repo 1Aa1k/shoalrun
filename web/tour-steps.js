@@ -19,7 +19,24 @@ function tourDrawer(open) {
     const panel = el("panel");
     const isOpen = panel.classList.contains("open");
     if (isOpen !== open) el("btnLayers").click();
-    return new Promise((resolve) => setTimeout(resolve, 260));
+    /* Wait for the drawer to stop moving rather than for a guess at how long
+     * that takes. 260 ms was right on a fast machine and short on a slow
+     * phone, where the next step then went looking for a button that was still
+     * below the screen. Two frames in the same place, capped so a drawer that
+     * never settles cannot hold the tour. */
+    return new Promise((resolve) => {
+      const started = performance.now();
+      let last = null, still = 0;
+      const tick = () => {
+        const top = panel.getBoundingClientRect().top;
+        still = top === last ? still + 1 : 0;
+        last = top;
+        const waited = performance.now() - started;
+        if ((still >= 2 && waited >= 120) || waited > 1500) return resolve();
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
   };
 }
 
@@ -126,7 +143,38 @@ const TOUR_STEPS = [
   },
 ];
 
+function tourButtonHome() {
+  const PHONE_MAX = 560, GAP = 12;
+  let home = null;
+  return function () {
+    if (window.innerWidth > PHONE_MAX) return null;
+    const follow = document.getElementById("btnFollow");
+    const r = follow ? follow.getBoundingClientRect() : null;
+    /* Zero when another tab is showing: keep the last place it was. */
+    if (r && r.height) {
+      home = { r: Math.max(8, window.innerWidth - r.right), b: window.innerHeight - r.top + GAP };
+    }
+    return home;
+  };
+}
+
 function startTour() {
   if (!window.Tour) return;
-  window.Tour.auto(TOUR_STEPS, { id: "shoalrun", launchLabel: "Tour", delay: 500 });
+  window.Tour.auto(TOUR_STEPS, {
+    id: "shoalrun",
+    launchLabel: "Tour",
+    delay: 500,
+    /* On a phone the bottom-right corner is the Info tab, and the button sat
+     * on top of it. It goes on top of the Follow / Alarm / Layers stack
+     * instead: nothing to press there on the map, open water in 3D, and text
+     * that scrolls out from under it on Info. */
+    launchPos: tourButtonHome(),
+  });
+  /* The stack moves when a banner arrives under the map (location refused,
+   * say), which is after the button was placed. The map is what gets resized
+   * to make room, so follow it. */
+  const map = el("map");
+  if (map && window.ResizeObserver && window.Tour.reposition) {
+    new ResizeObserver(() => window.Tour.reposition()).observe(map);
+  }
 }

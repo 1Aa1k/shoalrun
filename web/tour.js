@@ -54,7 +54,7 @@
     'background:#111;color:#fff;border:1px solid #3d3d3d;border-radius:10px;padding:22px 22px 18px;',
     'box-shadow:0 18px 50px rgba(0,0,0,.6);font-family:inherit;text-align:left;',
     'transition:top .28s cubic-bezier(.4,0,.2,1),left .28s cubic-bezier(.4,0,.2,1);}',
-    '#' + NS + ' .t-card h3{margin:0 0 9px;font-family:inherit;font-size:20px;font-weight:600;',
+    '#' + NS + ' .t-card h3{margin:0 0 9px;padding-right:30px;font-family:inherit;font-size:20px;font-weight:600;',
     'line-height:1.3;letter-spacing:-.01em;color:#fff;text-transform:none;}',
     '#' + NS + ' .t-card p{margin:0;color:#e2e2e2;font-family:inherit;font-size:17px;',
     'font-weight:400;line-height:1.62;text-transform:none;}',
@@ -172,9 +172,38 @@
     var block = r.height > vh * 0.55 ? 'start' : 'center';
     if (block === 'center' && r.top >= 0 && r.bottom <= vh) return Promise.resolve();
     if (block === 'start' && r.top >= 0 && r.top < vh * 0.25) return Promise.resolve();
+    /* scrollIntoView scrolls EVERY ancestor that has overflow, including ones
+     * set to `overflow: hidden` that the page never meant to move. An app shell
+     * (body fixed at 100% with drawers parked below it) gets shoved up by the
+     * height of whatever was off screen, and nothing ever scrolls it back: the
+     * user cannot, by definition. Seen on a slow phone, where a drawer was
+     * still sliding in when its button was asked for. So hold those ancestors
+     * where they are for as long as the scroll runs. Scroll events are
+     * dispatched before the frame paints, so the reset is never visible. */
+    var pinned = [];
+    for (var a = node.parentElement; a; a = a.parentElement) {
+      var oy = getComputedStyle(a).overflowY;
+      if (oy === 'hidden' || oy === 'clip') pinned.push({ el: a, top: a.scrollTop, left: a.scrollLeft });
+    }
+    var hold = function () {
+      for (var k = 0; k < pinned.length; k++) {
+        var p = pinned[k];
+        if (p.el.scrollTop !== p.top) p.el.scrollTop = p.top;
+        if (p.el.scrollLeft !== p.left) p.el.scrollLeft = p.left;
+      }
+    };
+    /* `scroll` does not bubble, but it can be caught on the way down. */
+    document.addEventListener('scroll', hold, true);
     node.scrollIntoView({ block: block, inline: 'center', behavior: 'smooth' });
+    hold();
     /* No scrollend everywhere yet, so settle on a timer. */
-    return new Promise(function (r2) { setTimeout(r2, 380); });
+    return new Promise(function (r2) {
+      setTimeout(function () {
+        hold();
+        document.removeEventListener('scroll', hold, true);
+        r2();
+      }, 380);
+    });
   }
 
   function build() {
@@ -498,6 +527,15 @@
 
     /* Clamping writes back into `pos` rather than into a local, so what gets
      * persisted on drop is somewhere the button can actually be. */
+    /* Where it sits until somebody moves it. Dragging is not something a first
+     * visitor discovers, so a page whose bottom-right corner is taken (a tab
+     * bar on a phone) can say where the free spot is: `opts.launchPos` is
+     * {r, b} or a function returning one, or nothing for the CSS corner. */
+    var home = function () {
+      var d = typeof opts.launchPos === 'function' ? opts.launchPos() : opts.launchPos;
+      return d && typeof d.r === 'number' && typeof d.b === 'number' ? d : null;
+    };
+
     var lift = function () {
       var w = b.offsetWidth || 96;
       var h = b.offsetHeight || 44;
@@ -507,8 +545,10 @@
         pos.r = Math.min(Math.max(pos.r, 8), maxR);
         pos.b = Math.min(Math.max(pos.b, 8), maxB);
       }
-      b.style.right = (pos ? pos.r : 16) + 'px';
-      b.style.bottom = ((pos ? pos.b : 16) + hiddenPx()) + 'px';
+      var at = pos || home();
+      if (!at) { b.style.right = ''; b.style.bottom = hiddenPx() ? (16 + hiddenPx()) + 'px' : ''; return; }
+      b.style.right = Math.min(Math.max(at.r, 8), maxR) + 'px';
+      b.style.bottom = (Math.min(Math.max(at.b, 8), maxB) + hiddenPx()) + 'px';
     };
     lift();
 
@@ -525,8 +565,8 @@
         id: e.pointerId,
         x: e.clientX,
         y: e.clientY,
-        r: pos ? pos.r : 16,
-        b: pos ? pos.b : 16,
+        r: vpW() - b.getBoundingClientRect().right,
+        b: vpH() - b.getBoundingClientRect().bottom + vpTop(),
         far: 0
       };
       moved = false;
@@ -568,7 +608,15 @@
       window.addEventListener('resize', lift);
     }
     window.addEventListener('resize', lift);
+    relift = lift;
   }
 
-  root.Tour = { start: start, auto: auto, stop: function () { finish(false); }, seen: seen };
+  /* For a page whose `launchPos` is measured off its own layout: call
+   * Tour.reposition() when that layout moves and the button follows. */
+  var relift = null;
+
+  root.Tour = {
+    start: start, auto: auto, stop: function () { finish(false); }, seen: seen,
+    reposition: function () { if (relift) relift(); }
+  };
 })(typeof window !== 'undefined' ? window : this);
